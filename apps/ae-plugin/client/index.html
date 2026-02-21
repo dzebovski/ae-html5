@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Galika HTML5 Convertor</title>
+    <style>
+        body {
+            background-color: #262626;
+            color: #ffffff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        button {
+            background-color: #4a90e2;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            font-size: 14px;
+            border-radius: 4px;
+            cursor: pointer;
+            margin-top: 20px;
+        }
+        button:hover { background-color: #357abd; }
+        #status { margin-top: 20px; font-size: 12px; color: #aaa; }
+    </style>
+</head>
+<body>
+    <h3>HTML5 Convertor</h3>
+    <p>Convert your AE timeline to Google Ads.</p>
+    
+    <button id="btn-convert">Convert to HTML5</button>
+    
+    <div id="status">Ready</div>
+
+    <!-- Вбудовані скрипти Adobe для спілкування з AE -->
+    <script src="./CSInterface.js"></script>
+    <script>
+        // Ініціалізація CSInterface
+        var csInterface = new CSInterface();
+        
+        document.getElementById("btn-convert").addEventListener("click", function() {
+            var statusDiv = document.getElementById("status");
+            statusDiv.innerHTML = "Processing...";
+            
+            // Виклик ExtendScript функції 'convertTimeline'
+            csInterface.evalScript('convertTimeline()', function(result) {
+                if(result === "error") {
+                    statusDiv.innerHTML = "Error: Please select a composition.";
+                } else {
+                    statusDiv.innerHTML = "Success! JSON generated.";
+                    console.log("Timeline JSON:", result);
+                    // TODO: Тут буде логіка відправки JSON + ZIP на FastAPI сервер
+                }
+            });
+        });
+    </script>
+</body>
+</html>

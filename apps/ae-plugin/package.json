@@ -1,0 +1,12 @@
+{
+  "name": "galika-ae-plugin",
+  "version": "1.0.0",
+  "description": "Adobe CEP plugin for HTML5 Convertor",
+  "scripts": {
+    "build": "echo \"Ready to build ZXP\""
+  },
+  "dependencies": {
+    "axios": "^1.6.8",
+    "jszip": "^3.10.1"
+  }
+}
