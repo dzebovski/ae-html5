@@ -3,6 +3,7 @@
 <head>
     <meta charset="utf-8">
     <title>Galika HTML5 Convertor</title>
+    <script src="../node_modules/jszip/dist/jszip.min.js"></script>
     <style>
         body {
             background-color: #262626;
@@ -11,8 +12,11 @@
             padding: 20px;
             display: flex;
             flex-direction: column;
-            align-items: center;
+            align-items: stretch;
+            gap: 12px;
         }
+        label { font-size: 11px; color: #aaa; }
+        input { padding: 6px; background: #333; border: 1px solid #555; color: #fff; width: 100%; }
         button {
             background-color: #4a90e2;
             color: white;
@@ -21,41 +25,148 @@
             font-size: 14px;
             border-radius: 4px;
             cursor: pointer;
-            margin-top: 20px;
+            margin-top: 8px;
         }
         button:hover { background-color: #357abd; }
-        #status { margin-top: 20px; font-size: 12px; color: #aaa; }
+        button:disabled { opacity: 0.6; cursor: not-allowed; }
+        #status { margin-top: 8px; font-size: 12px; color: #aaa; min-height: 2em; }
     </style>
 </head>
 <body>
     <h3>HTML5 Convertor</h3>
-    <p>Convert your AE timeline to Google Ads.</p>
-    
+    <label for="api-base">API Base URL</label>
+    <input id="api-base" type="text" placeholder="http://localhost:8000" />
+    <label for="api-key">API Key</label>
+    <input id="api-key" type="password" placeholder="test_token_123" />
     <button id="btn-convert">Convert to HTML5</button>
-    
-    <div id="status">Ready</div>
+    <div id="status">Ready. Select a composition and click Convert.</div>
 
-    <!-- Вбудовані скрипти Adobe для спілкування з AE -->
     <script src="./CSInterface.js"></script>
     <script>
-        // Ініціалізація CSInterface
-        var csInterface = new CSInterface();
-        
-        document.getElementById("btn-convert").addEventListener("click", function() {
+        (function() {
+            var csInterface = new CSInterface();
             var statusDiv = document.getElementById("status");
-            statusDiv.innerHTML = "Processing...";
-            
-            // Виклик ExtendScript функції 'convertTimeline'
-            csInterface.evalScript('convertTimeline()', function(result) {
-                if(result === "error") {
-                    statusDiv.innerHTML = "Error: Please select a composition.";
-                } else {
-                    statusDiv.innerHTML = "Success! JSON generated.";
-                    console.log("Timeline JSON:", result);
-                    // TODO: Тут буде логіка відправки JSON + ZIP на FastAPI сервер
+            var btn = document.getElementById("btn-convert");
+            var apiBaseInput = document.getElementById("api-base");
+            var apiKeyInput = document.getElementById("api-key");
+
+            try {
+                var storedBase = localStorage.getItem("galika_api_base");
+                var storedKey = localStorage.getItem("galika_api_key");
+                if (storedBase) apiBaseInput.value = storedBase;
+                if (storedKey) apiKeyInput.value = storedKey;
+            } catch (e) {}
+
+            function saveSettings() {
+                try {
+                    localStorage.setItem("galika_api_base", apiBaseInput.value);
+                    localStorage.setItem("galika_api_key", apiKeyInput.value);
+                } catch (e) {}
+            }
+
+            function copyAssetsAndBuildZip(jsonPath, compData, done) {
+                var fs = require("fs");
+                var path = require("path");
+                var os = require("os");
+                var zip = new JSZip();
+                zip.file("project.json", JSON.stringify(compData));
+
+                var assetPaths = [];
+                if (compData.layers) {
+                    for (var i = 0; i < compData.layers.length; i++) {
+                        var fp = compData.layers[i].filePath;
+                        if (fp && typeof fp === "string") assetPaths.push(fp);
+                    }
                 }
+                if (assetPaths.length === 0) {
+                    zip.generateAsync({ type: "blob" }).then(done);
+                    return;
+                }
+                var tempDir = path.join(os.tmpdir(), "galika_assets_" + Date.now());
+                fs.mkdirSync(tempDir, { recursive: true });
+                var seen = {};
+                for (var j = 0; j < assetPaths.length; j++) {
+                    var src = assetPaths[j];
+                    if (!fs.existsSync(src)) continue;
+                    var base = path.basename(src);
+                    var name = base;
+                    var k = 0;
+                    while (seen[name]) { k++; name = path.basename(base, path.extname(base)) + "_" + k + path.extname(base); }
+                    seen[name] = true;
+                    var dest = path.join(tempDir, name);
+                    fs.copyFileSync(src, dest);
+                    var buf = fs.readFileSync(dest);
+                    zip.file("assets/" + name, buf);
+                }
+                try { fs.rmSync(tempDir, { recursive: true }); } catch (e) {}
+                zip.generateAsync({ type: "blob" }).then(done);
+            }
+
+            btn.addEventListener("click", function() {
+                var baseUrl = (apiBaseInput.value || "").trim().replace(/\/$/, "");
+                var apiKey = (apiKeyInput.value || "").trim();
+                if (!baseUrl) {
+                    statusDiv.innerHTML = "Enter API Base URL.";
+                    return;
+                }
+                if (!apiKey) {
+                    statusDiv.innerHTML = "Enter API Key (get it from the web app).";
+                    return;
+                }
+                saveSettings();
+                btn.disabled = true;
+                statusDiv.innerHTML = "Exporting from AE...";
+
+                csInterface.evalScript("convertTimeline()", function(result) {
+                    if (typeof result !== "string" || result.indexOf("error:") === 0) {
+                        var msg = result === "error:NO_COMP" ? "Select a composition first." : (result || "Unknown error.");
+                        statusDiv.innerHTML = "Error: " + msg.replace(/^error:/, "");
+                        btn.disabled = false;
+                        return;
+                    }
+                    var jsonPath = result;
+                    statusDiv.innerHTML = "Building ZIP...";
+                    var fs = require("fs");
+                    try {
+                        var raw = fs.readFileSync(jsonPath, "utf8");
+                        var compData = JSON.parse(raw);
+                        try { fs.unlinkSync(jsonPath); } catch (e) {}
+                    } catch (e) {
+                        statusDiv.innerHTML = "Error reading export: " + e.message;
+                        btn.disabled = false;
+                        return;
+                    }
+                    copyAssetsAndBuildZip(jsonPath, compData, function(blob) {
+                        statusDiv.innerHTML = "Uploading...";
+                        var form = new FormData();
+                        form.append("file", blob, "banner.zip");
+                        fetch(baseUrl + "/api/v1/convert", {
+                            method: "POST",
+                            headers: {
+                                "X-API-Key": apiKey
+                            },
+                            body: form
+                        }).then(function(res) {
+                            if (!res.ok) {
+                                return res.text().then(function(t) {
+                                    throw new Error(t || "Upload failed");
+                                });
+                            }
+                            return res.json();
+                        }).then(function(data) {
+                            statusDiv.innerHTML = "Done! Opening preview.";
+                            if (data.previewUrl) {
+                                csInterface.openURLInDefaultBrowser(data.previewUrl);
+                            }
+                            btn.disabled = false;
+                        }).catch(function(err) {
+                            statusDiv.innerHTML = "Error: " + (err.message || "Upload failed. Check URL and API key.");
+                            btn.disabled = false;
+                        });
+                    });
+                });
             });
-        });
+        })();
     </script>
 </body>
 </html>

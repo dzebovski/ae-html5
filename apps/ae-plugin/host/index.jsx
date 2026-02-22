@@ -1,16 +1,73 @@
 // host/index.jsx
 // Цей код виконується безпосередньо в середовищі After Effects (не в браузері).
+// Записує JSON у тимчасовий файл і повертає шлях (temp-file pattern для великих даних).
+
+function extractProperty(prop) {
+    var isAnimated = prop.numKeys > 0;
+    var baseValue = prop.value;
+    
+    // Якщо значення - це масив (наприклад, position або scale), робимо плоску копію до 2 елементів (x, y)
+    if (baseValue instanceof Array) {
+        baseValue = [baseValue[0], baseValue[1]];
+    }
+
+    var result = {
+        animated: isAnimated,
+        value: baseValue,
+        keyframes: []
+    };
+
+    if (isAnimated) {
+        for (var k = 1; k <= prop.numKeys; k++) {
+            var time = prop.keyTime(k);
+            var val = prop.keyValue(k);
+            
+            if (val instanceof Array) {
+                val = [val[0], val[1]]; // Лишаємо тільки x,y для 2D або x,y з 3D (для спрощення)
+            }
+
+            var keyframe = {
+                time: time,
+                value: val
+            };
+
+            // Easing Data
+            var easeInArr = prop.keyInTemporalEase(k);
+            var easeOutArr = prop.keyOutTemporalEase(k);
+
+            // Temporal Ease повертає масив (для 2D/3D властивостей) або один об'єкт (для 1D)
+            // Беремо перший вимір (x/основне значення) для спрощення переходу в GSAP CustomEase
+            var easeIn = (easeInArr instanceof Array) ? easeInArr[0] : easeInArr;
+            var easeOut = (easeOutArr instanceof Array) ? easeOutArr[0] : easeOutArr;
+
+            if (easeIn) {
+                keyframe.easeIn = {
+                    influence: easeIn.influence,
+                    speed: easeIn.speed
+                };
+            }
+            if (easeOut) {
+                keyframe.easeOut = {
+                    influence: easeOut.influence,
+                    speed: easeOut.speed
+                };
+            }
+            
+            result.keyframes.push(keyframe);
+        }
+    }
+
+    return result;
+}
 
 function convertTimeline() {
     try {
         var comp = app.project.activeItem;
-        
-        // Перевіряємо, чи користувач обрав композицію
+
         if (!comp || !(comp instanceof CompItem)) {
-            alert("Galika Convertor: Будь ласка, виділіть композицію у вікні Project або Timeline.");
-            return "error";
+            return "error:NO_COMP";
         }
-        
+
         var compData = {
             name: comp.name,
             width: comp.width,
@@ -19,8 +76,7 @@ function convertTimeline() {
             fps: comp.frameRate,
             layers: []
         };
-        
-        // Перебір всіх шарів
+
         for (var i = 1; i <= comp.numLayers; i++) {
             var layer = comp.layer(i);
             var layerData = {
@@ -28,41 +84,36 @@ function convertTimeline() {
                 index: layer.index,
                 type: layer.hasVideo ? "visual" : "other"
             };
-            
-            // Якщо це текстовий шар
+
             if (layer instanceof TextLayer) {
                 layerData.type = "text";
                 layerData.content = layer.property("Source Text").value.text;
-            }
-            // Якщо це зображення (AVLayer)
-            else if (layer instanceof AVLayer && layer.source instanceof FootageItem && layer.source.mainSource.file) {
+            } else if (layer instanceof AVLayer && layer.source instanceof FootageItem && layer.source.mainSource.file) {
                 layerData.type = "image";
-                layerData.filePath = layer.source.mainSource.file.fsName; // Шлях до картинки на диску
+                layerData.filePath = layer.source.mainSource.file.fsName;
             }
 
-            // Читаємо базові координати (Position, Scale, Rotation, Opacity)
-            var pos = layer.transform.position.value;
-            var scale = layer.transform.scale.value;
-            
             layerData.transform = {
-                position: [pos[0], pos[1]],
-                scale: [scale[0], scale[1]],
-                rotation: layer.transform.rotation.value,
-                opacity: layer.transform.opacity.value
+                position: extractProperty(layer.transform.position),
+                scale: extractProperty(layer.transform.scale),
+                rotation: extractProperty(layer.transform.rotation),
+                opacity: extractProperty(layer.transform.opacity)
             };
-            
             compData.layers.push(layerData);
         }
-        
-        // Перетворюємо об'єкт в JSON рядок, щоб повернути в CEP панель
-        // (Оскільки ExtendScript не має вбудованого JSON.stringify, ми використовуємо базовий формат або поліфіл.
-        // Для MVP повернемо простий рядок або використаємо eval)
-        
-        return serializeJSON(compData);
-        
+
+        var jsonStr = serializeJSON(compData);
+        var tempFolder = Folder.temp;
+        if (!tempFolder.exists) tempFolder.create();
+        var fileName = "galika_export_" + Math.round(Date.now() / 1000) + ".json";
+        var file = File(tempFolder.fsName + "/" + fileName);
+        file.encoding = "UTF-8";
+        file.open("w");
+        file.write(jsonStr);
+        file.close();
+        return file.fsName;
     } catch (err) {
-        alert("Galika Error: " + err.message);
-        return "error";
+        return "error:" + err.message;
     }
 }
 
